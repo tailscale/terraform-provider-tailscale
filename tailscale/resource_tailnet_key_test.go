@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"testing"
 	"time"
 
@@ -523,4 +524,18 @@ func TestAccTailscaleTailnetKey(t *testing.T) {
 
 	checkResourceIsUnchangedInPluginFramework(t, testTailnetKeySetToDefaults, resource.ComposeTestCheckFunc())
 	checkResourceIsUnchangedInPluginFramework(t, testTailnetKeyUnsetOptionals, resource.ComposeTestCheckFunc())
+}
+
+func TestProvider_TailnetKey_InvalidConfig(t *testing.T) {
+	testCases := []expectedErrorTestCase{
+		{
+			Name: "invalid-description-characters",
+			Config: `resource "tailscale_tailnet_key" "test_key" {
+				description = "Agent nodes (dev)"
+			}`,
+			ExpectError: regexp.MustCompile(`must contain only ASCII letters, digits,\s+whitespace,\s+'-' and\s+'_'`),
+		},
+	}
+
+	runExpectedErrorTests(t, testCases)
 }

@@ -7,9 +7,11 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/helpers/validatordiag"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
@@ -23,6 +25,17 @@ var (
 	_ validator.List   = atLeastOneBlockRequiredListValidator{}
 	_ validator.Set    = exactlyOneBlockRequiredSetValidator{}
 )
+
+const descriptionAllowedChars = "ASCII letters, digits, whitespace, '-' and '_'"
+
+var descriptionCharsRegexp = regexp.MustCompile(`^[a-zA-Z0-9_\-\s]*$`)
+
+func descriptionValidators() []validator.String {
+	return []validator.String{
+		stringvalidator.LengthAtMost(50),
+		stringvalidator.RegexMatches(descriptionCharsRegexp, "must contain only "+descriptionAllowedChars),
+	}
+}
 
 // cidrValidator is a [validator.String] for CIDR addresses.
 type cidrValidator struct{}

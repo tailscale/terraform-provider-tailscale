@@ -125,12 +125,10 @@ func (t *tailnetKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"description": schema.StringAttribute{
 				Optional:      true,
 				Computed:      true,
-				Description:   "A description of the key consisting of alphanumeric characters. Defaults to `\"\"`.",
+				Description:   "A description of the key, at most 50 characters, consisting only of ASCII letters, digits, whitespace, `-` and `_`. Defaults to `\"\"`.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
-				Validators: []validator.String{
-					stringvalidator.LengthAtMost(50),
-				},
-				Default: stringdefault.StaticString(""),
+				Validators:    descriptionValidators(),
+				Default:       stringdefault.StaticString(""),
 			},
 			"invalid": schema.BoolAttribute{
 				Description:   "Indicates whether the key is invalid (e.g. expired, revoked or has been deleted).",

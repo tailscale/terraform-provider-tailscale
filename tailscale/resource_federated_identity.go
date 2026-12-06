@@ -58,13 +58,11 @@ func (r *federatedIdentityResource) Schema(_ context.Context, _ resource.SchemaR
 				},
 			},
 			"description": schema.StringAttribute{
-				Description: "A description of the federated identity consisting of alphanumeric characters. Defaults to `\"\"`.",
+				Description: "A description of the federated identity, at most 50 characters, consisting only of ASCII letters, digits, whitespace, `-` and `_`. Defaults to `\"\"`.",
 				Optional:    true,
 				Computed:    true,
-				Validators: []validator.String{
-					stringvalidator.LengthAtMost(50),
-				},
-				Default: stringdefault.StaticString(""),
+				Validators:  descriptionValidators(),
+				Default:     stringdefault.StaticString(""),
 			},
 			"scopes": schema.SetAttribute{
 				Description: "Scopes to grant to the federated identity. See https://tailscale.com/kb/1623/ for a list of available scopes.",

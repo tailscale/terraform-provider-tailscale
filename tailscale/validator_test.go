@@ -269,3 +269,35 @@ func runStringValidatorTests(t *testing.T, stringValidator validator.String, tes
 		})
 	}
 }
+
+func TestDescriptionValidators(t *testing.T) {
+	testCases := []stringValidatorTestCase{
+		{name: "empty", config: types.StringValue("")},
+		{name: "null", config: types.StringNull()},
+		{name: "unknown", config: types.StringUnknown()},
+		{name: "letters-digits-space-hyphen-underscore", config: types.StringValue("Agent nodes dev-01_a")},
+		{name: "whitespace", config: types.StringValue("tab\there\nnewline")},
+		{name: "50-chars", config: types.StringValue(strings.Repeat("a", 50))},
+		{name: "51-chars", config: types.StringValue(strings.Repeat("a", 51)), wantErr: true},
+		{name: "parentheses", config: types.StringValue("Agent nodes (dev)"), wantErr: true},
+		{name: "period", config: types.StringValue("v1.2"), wantErr: true},
+		{name: "colon", config: types.StringValue("env:dev"), wantErr: true},
+		{name: "slash", config: types.StringValue("a/b"), wantErr: true},
+		{name: "non-ascii-letter", config: types.StringValue("café"), wantErr: true},
+	}
+
+	for _, tt := range testCases {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := validator.StringResponse{}
+			for _, v := range descriptionValidators() {
+				v.ValidateString(t.Context(), validator.StringRequest{ConfigValue: tt.config}, &resp)
+			}
+			hasError := resp.Diagnostics.HasError()
+			if hasError && !tt.wantErr {
+				t.Errorf("got unexpected error from validators: %v", resp.Diagnostics.Errors())
+			} else if !hasError && tt.wantErr {
+				t.Errorf("validators passed, expected failure")
+			}
+		})
+	}
+}

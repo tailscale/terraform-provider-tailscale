@@ -7,7 +7,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -15,7 +14,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"tailscale.com/client/tailscale/v2"
 )
@@ -57,11 +55,9 @@ func (r *oauthClientResource) Schema(_ context.Context, _ resource.SchemaRequest
 			"description": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
-				Description: "A description of the OAuth client consisting of alphanumeric characters. Defaults to `\"\"`.",
-				Validators: []validator.String{
-					stringvalidator.LengthAtMost(50),
-				},
-				Default: stringdefault.StaticString(""),
+				Description: "A description of the OAuth client, at most 50 characters, consisting only of ASCII letters, digits, whitespace, `-` and `_`. Defaults to `\"\"`.",
+				Validators:  descriptionValidators(),
+				Default:     stringdefault.StaticString(""),
 			},
 			"scopes": schema.SetAttribute{
 				ElementType: types.StringType,

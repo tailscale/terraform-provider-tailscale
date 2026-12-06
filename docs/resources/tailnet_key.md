@@ -26,7 +26,7 @@ resource "tailscale_tailnet_key" "sample_key" {
 
 ### Optional
 
-- `description` (String) A description of the key consisting of alphanumeric characters. Defaults to `""`.
+- `description` (String) A description of the key, at most 50 characters, consisting only of ASCII letters, digits, whitespace, `-` and `_`. Defaults to `""`.
 - `ephemeral` (Boolean) Indicates if the key is ephemeral. Defaults to `false`.
 - `expiry` (Number) The expiry of the key in seconds. Defaults to `7776000` (90 days).
 - `preauthorized` (Boolean) Determines whether or not the machines authenticated by the key will be authorized for the tailnet by default. Defaults to `false`.

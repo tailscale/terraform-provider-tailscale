@@ -273,3 +273,21 @@ func TestAccTailscaleFederatedIdentity_UpgradeToPluginFramework(t *testing.T) {
 
 	checkResourceIsUnchangedInPluginFramework(t, testFederatedIdentity, testFederatedIdentityCheck)
 }
+
+func TestProvider_FederatedIdentity_InvalidConfig(t *testing.T) {
+	testCases := []expectedErrorTestCase{
+		{
+			Name: "invalid-description-characters",
+			Config: `resource "tailscale_federated_identity" "test_identity" {
+				description = "Agent nodes (dev)"
+				scopes      = ["auth_keys"]
+				tags        = ["tag:test"]
+				issuer      = "https://example.com"
+				subject     = "example-sub-*"
+			}`,
+			ExpectError: regexp.MustCompile(`must contain only ASCII letters, digits,\s+whitespace,\s+'-' and\s+'_'`),
+		},
+	}
+
+	runExpectedErrorTests(t, testCases)
+}
