@@ -234,6 +234,15 @@ func TestProvider_OAuthClient_InvalidConfig(t *testing.T) {
 			}`,
 			ExpectError: regexp.MustCompile(`The argument "scopes" is required, but no definition was found`),
 		},
+		{
+			Name: "invalid-description-characters",
+			Config: `resource "tailscale_oauth_client" "test_client" {
+				description = "Agent nodes (dev)"
+				scopes      = ["auth_keys"]
+				tags        = ["tag:test"]
+			}`,
+			ExpectError: regexp.MustCompile(`must contain only ASCII letters, digits,\s+whitespace,\s+'-' and\s+'_'`),
+		},
 	}
 
 	runExpectedErrorTests(t, testCases)

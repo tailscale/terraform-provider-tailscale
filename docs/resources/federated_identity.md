@@ -38,7 +38,7 @@ resource "tailscale_federated_identity" "example_federated_identity" {
 
 - `audience` (String) The value used when matching against the `aud` claim from an OIDC identity token. Specifying the audience is optional as Tailscale will generate a secure audience at creation time by default.   It is recommended to let Tailscale generate the audience unless the identity provider you are integrating with requires a specific audience format.
 - `custom_claim_rules` (Map of String) A map of claim names to pattern strings used to match against arbitrary claims in the OIDC identity token. Patterns can include `*` characters to match against any character.
-- `description` (String) A description of the federated identity consisting of alphanumeric characters. Defaults to `""`.
+- `description` (String) A description of the federated identity, at most 50 characters, consisting only of ASCII letters, digits, whitespace, `-` and `_`. Defaults to `""`.
 - `tags` (Set of String) A list of tags that access tokens generated for the federated identity will be able to assign to devices. Mandatory if the scopes include "devices:core" or "auth_keys".
 
 ### Read-Only

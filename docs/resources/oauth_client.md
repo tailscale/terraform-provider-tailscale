@@ -29,7 +29,7 @@ resource "tailscale_oauth_client" "sample_client" {
 
 ### Optional
 
-- `description` (String) A description of the OAuth client consisting of alphanumeric characters. Defaults to `""`.
+- `description` (String) A description of the OAuth client, at most 50 characters, consisting only of ASCII letters, digits, whitespace, `-` and `_`. Defaults to `""`.
 - `tags` (Set of String) A list of tags that access tokens generated for the OAuth client will be able to assign to devices. Mandatory if the scopes include "devices:core" or "auth_keys".
 
 ### Read-Only
