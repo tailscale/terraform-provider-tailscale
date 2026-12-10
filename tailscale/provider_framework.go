@@ -236,6 +236,7 @@ func (p *tailscaleProvider) Resources(_ context.Context) []func() resource.Resou
 		NewOAuthClientResource,
 		NewPostureIntegrationResource,
 		NewServiceResource,
+		NewServiceDeviceApprovalResource,
 		NewTailnetKeyResource,
 		NewTailnetSettingsResource,
 		NewWebhookResource,

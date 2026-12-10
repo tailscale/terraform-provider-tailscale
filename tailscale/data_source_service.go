@@ -42,6 +42,14 @@ func (d dataSourceService) Schema(_ context.Context, _ datasource.SchemaRequest,
 				Description: "The Service name, e.g. 'svc:my-service'.",
 				Computed:    true,
 			},
+			"display_name": schema.StringAttribute{
+				Description: "The human-readable label of the Service.",
+				Computed:    true,
+			},
+			"service_type": schema.StringAttribute{
+				Description: "The type of the Service, like `pam/postgresql` for a Tailscale-native PAM service. Empty for a generic Service.",
+				Computed:    true,
+			},
 			"addrs": schema.ListAttribute{
 				Description: "The IP addresses assigned to the Service.",
 				Computed:    true,
@@ -66,12 +74,14 @@ func (d dataSourceService) Schema(_ context.Context, _ datasource.SchemaRequest,
 }
 
 type dataSourceServiceModel struct {
-	ID      types.String `tfsdk:"id"`
-	Name    types.String `tfsdk:"name"`
-	Addrs   types.List   `tfsdk:"addrs"`
-	Comment types.String `tfsdk:"comment"`
-	Ports   types.List   `tfsdk:"ports"`
-	Tags    types.Set    `tfsdk:"tags"`
+	ID          types.String `tfsdk:"id"`
+	Name        types.String `tfsdk:"name"`
+	DisplayName types.String `tfsdk:"display_name"`
+	ServiceType types.String `tfsdk:"service_type"`
+	Addrs       types.List   `tfsdk:"addrs"`
+	Comment     types.String `tfsdk:"comment"`
+	Ports       types.List   `tfsdk:"ports"`
+	Tags        types.Set    `tfsdk:"tags"`
 }
 
 // Read fetches the data from the Tailscale API.
@@ -91,6 +101,8 @@ func (d dataSourceService) Read(ctx context.Context, req datasource.ReadRequest,
 
 	data.ID = types.StringValue(svc.Name)
 	data.Name = types.StringValue(svc.Name)
+	data.DisplayName = types.StringValue(svc.DisplayName)
+	data.ServiceType = types.StringValue(svc.ServiceType)
 	data.Addrs = ListOfStringValue(ctx, svc.Addrs, &resp.Diagnostics)
 	data.Comment = types.StringValue(svc.Comment)
 	data.Ports = ListOfStringValue(ctx, svc.Ports, &resp.Diagnostics)
