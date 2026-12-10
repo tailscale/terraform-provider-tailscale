@@ -29,6 +29,8 @@ data "tailscale_service" "example" {
 
 - `addrs` (List of String) The IP addresses assigned to the Service.
 - `comment` (String) A comment describing the Service.
+- `display_name` (String) The human-readable label of the Service.
 - `id` (String) The Service name, e.g. 'svc:my-service'.
 - `ports` (List of String) The ports that the Service listens on.
+- `service_type` (String) The type of the Service, like `pam/postgresql` for a Tailscale-native PAM service. Empty for a generic Service.
 - `tags` (Set of String) The ACL tags applied to the Service.

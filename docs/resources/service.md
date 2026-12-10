@@ -4,11 +4,14 @@ page_title: "tailscale_service Resource - terraform-provider-tailscale"
 subcategory: ""
 description: |-
   The Service resource allows you to manage Tailscale Services in your Tailscale network. Services let you publish internal resources (like databases or web servers) as named resources in your tailnet. Services provide a stable MagicDNS name, a Tailscale virtual IP address pair, can be served by multiple nodes, and are valid access control destinations. See https://tailscale.com/docs/features/tailscale-services) for more information.
+  A Service can also be a Tailscale-native PAM (privileged access management) service, whose devices, PAM connectors, broker access to an upstream such as a database, SSH server or Kubernetes cluster, holding the credentials to it. At most one service type block, like postgresql or ssh, may be set. Without a service type block, the Service is a generic one.
 ---
 
 # tailscale_service (Resource)
 
 The Service resource allows you to manage Tailscale Services in your Tailscale network. Services let you publish internal resources (like databases or web servers) as named resources in your tailnet. Services provide a stable MagicDNS name, a Tailscale virtual IP address pair, can be served by multiple nodes, and are valid access control destinations. See https://tailscale.com/docs/features/tailscale-services) for more information.
+
+A Service can also be a Tailscale-native PAM (privileged access management) service, whose devices, PAM connectors, broker access to an upstream such as a database, SSH server or Kubernetes cluster, holding the credentials to it. At most one service type block, like `postgresql` or `ssh`, may be set. Without a service type block, the Service is a generic one.
 
 ## Example Usage
 
@@ -18,6 +21,56 @@ resource "tailscale_service" "example" {
   comment = "My service"
   ports   = ["tcp:443"]
   tags    = ["tag:web"]
+}
+
+# A Tailscale-native PAM service, served by PAM connectors tagged tag:pam-connector.
+resource "tailscale_service" "postgres" {
+  name         = "svc:postgres"
+  display_name = "Production PostgreSQL"
+  ports        = ["tcp:5432"]
+  tags         = ["tag:pam-connector"]
+
+  postgresql {
+    recording_enabled = true
+
+    standard {
+      hostname = "db.internal.example.com"
+      port     = 5432
+      database = "app"
+
+      password_auth {
+        username = "pam"
+        password = var.postgres_password
+      }
+    }
+  }
+}
+
+# An HTTP PAM service that adds headers to each request to the upstream.
+resource "tailscale_service" "intranet" {
+  name  = "svc:intranet"
+  ports = ["tcp:443"]
+
+  http {
+
+    standard {
+      hostname    = "intranet.internal.example.com"
+      port        = 443
+      scheme      = "https"
+      host_header = "intranet.example.com"
+
+      headers {
+        key   = "X-Forwarded-Proto"
+        value = "https"
+      }
+
+      # A header that carries a credential.
+      secret_headers {
+        key   = "Authorization"
+        value = "Bearer ${var.intranet_token}"
+      }
+    }
+  }
 }
 ```
 
@@ -31,10 +84,1165 @@ resource "tailscale_service" "example" {
 
 ### Optional
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_s3` (Block, Optional) Makes the Service a PAM service of type AWS S3, with these settings. At most one service type block may be set. (see [below for nested schema](#nestedblock--aws_s3))
+- `cockroach` (Block, Optional) Makes the Service a PAM service of type CockroachDB, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `standard`. (see [below for nested schema](#nestedblock--cockroach))
 - `comment` (String) An optional comment describing the Service.
+- `display_name` (String) An optional human-readable label for the Service, shown in the admin console and to clients with access to it. At most 64 characters.
+- `elasticsearch` (Block, Optional) Makes the Service a PAM service of type Elasticsearch, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `standard`. (see [below for nested schema](#nestedblock--elasticsearch))
+- `http` (Block, Optional) Makes the Service a PAM service of type HTTP, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `standard`. (see [below for nested schema](#nestedblock--http))
+- `kubernetes` (Block, Optional) Makes the Service a PAM service of type Kubernetes, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `aws_eks` or `standard`. (see [below for nested schema](#nestedblock--kubernetes))
+- `mongodb` (Block, Optional) Makes the Service a PAM service of type MongoDB, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `aws_document_db`, `mongodb_atlas` or `standard`. (see [below for nested schema](#nestedblock--mongodb))
+- `mssql` (Block, Optional) Makes the Service a PAM service of type Microsoft SQL Server, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `azure_sql` or `standard`. (see [below for nested schema](#nestedblock--mssql))
+- `mysql` (Block, Optional) Makes the Service a PAM service of type MySQL, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `aws_rds`, `gcp_cloud_sql` or `standard`. (see [below for nested schema](#nestedblock--mysql))
+- `postgresql` (Block, Optional) Makes the Service a PAM service of type PostgreSQL, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `aws_rds`, `gcp_cloud_sql` or `standard`. (see [below for nested schema](#nestedblock--postgresql))
+- `rdp` (Block, Optional) Makes the Service a PAM service of type RDP, with these settings. At most one service type block may be set. (see [below for nested schema](#nestedblock--rdp))
+- `ssh` (Block, Optional) Makes the Service a PAM service of type SSH, with these settings. At most one service type block may be set. Exactly one deployment block must be set: `aws_ec2_instance_connect`, `aws_ssm`, `built_in` or `standard`. (see [below for nested schema](#nestedblock--ssh))
 - `tags` (Set of String) The ACL tags applied to the Service.
+- `tcp` (Block, Optional) Makes the Service a PAM service of type TCP, with these settings. At most one service type block may be set. (see [below for nested schema](#nestedblock--tcp))
+- `vnc` (Block, Optional) Makes the Service a PAM service of type VNC, with these settings. At most one service type block may be set. (see [below for nested schema](#nestedblock--vnc))
 
 ### Read-Only
 
 - `addrs` (List of String) The IP addresses assigned to the Service.
 - `id` (String) The Service name, e.g. 'svc:my-service'.
+
+<a id="nestedblock--aws_s3"></a>
+### Nested Schema for `aws_s3`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--aws_s3--aws_credentials))
+- `bucket_allowlist` (List of String) The buckets that may be accessed. `*` is a wildcard. If unset, all buckets may be accessed.
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+
+<a id="nestedblock--aws_s3--aws_credentials"></a>
+### Nested Schema for `aws_s3.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--cockroach"></a>
+### Nested Schema for `cockroach`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` (self-managed) deployment. Exactly one auth block must be set: `password_auth` or `tls_auth`. (see [below for nested schema](#nestedblock--cockroach--standard))
+
+<a id="nestedblock--cockroach--standard"></a>
+### Nested Schema for `cockroach.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--cockroach--standard--password_auth))
+- `port` (Number) Required. The port of the upstream.
+- `tls_auth` (Block, Optional) The settings of `tls` auth. (see [below for nested schema](#nestedblock--cockroach--standard--tls_auth))
+
+<a id="nestedblock--cockroach--standard--password_auth"></a>
+### Nested Schema for `cockroach.standard.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--cockroach--standard--tls_auth"></a>
+### Nested Schema for `cockroach.standard.tls_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `certificate` (String) A PEM encoded client certificate. Required with `key`.
+- `key` (String, Sensitive) The PEM encoded private key of `certificate`.
+- `key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `key` that is not stored in the state.
+- `key_wo_version` (String) Required with `key_wo`. Change it to send a new value.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+
+<a id="nestedblock--elasticsearch"></a>
+### Nested Schema for `elasticsearch`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` (self-managed) deployment. Exactly one auth block must be set: `basic_auth`. (see [below for nested schema](#nestedblock--elasticsearch--standard))
+
+<a id="nestedblock--elasticsearch--standard"></a>
+### Nested Schema for `elasticsearch.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `basic_auth` (Block, Optional) The settings of `basic` auth. (see [below for nested schema](#nestedblock--elasticsearch--standard--basic_auth))
+- `host_header` (String) The Host header to send to the upstream.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `port` (Number) Required. The port of the upstream.
+- `protocol` (String) Required. The protocol to reach the upstream with. One of `http` or `https`.
+
+<a id="nestedblock--elasticsearch--standard--basic_auth"></a>
+### Nested Schema for `elasticsearch.standard.basic_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+
+<a id="nestedblock--http"></a>
+### Nested Schema for `http`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` deployment. (see [below for nested schema](#nestedblock--http--standard))
+
+<a id="nestedblock--http--standard"></a>
+### Nested Schema for `http.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `headers` (Block List) A header to add to each request to the upstream. A header that carries a credential belongs in `secret_headers`. (see [below for nested schema](#nestedblock--http--standard--headers))
+- `host_header` (String) Required. The Host header to send to the upstream.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `port` (Number) Required. The port of the upstream.
+- `scheme` (String) Required. The scheme to reach the upstream with. One of `http` or `https`.
+- `secret_headers` (Block List) A header that carries a credential, like Authorization, to add to each request to the upstream. (see [below for nested schema](#nestedblock--http--standard--secret_headers))
+
+<a id="nestedblock--http--standard--headers"></a>
+### Nested Schema for `http.standard.headers`
+
+Required:
+
+- `key` (String) The name of the header.
+- `value` (String) The value of the header.
+
+
+<a id="nestedblock--http--standard--secret_headers"></a>
+### Nested Schema for `http.standard.secret_headers`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `key` (String) Required. The name of the header.
+- `value` (String, Sensitive) Required, or `value_wo`. The value of the header.
+- `value_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `value` that is not stored in the state.
+- `value_wo_version` (String) Required with `value_wo`. Change it to send a new value.
+
+
+
+
+<a id="nestedblock--kubernetes"></a>
+### Nested Schema for `kubernetes`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_eks` (Block, Optional) The settings of the `awsEks` (AWS EKS) deployment. (see [below for nested schema](#nestedblock--kubernetes--aws_eks))
+- `impersonation_enabled` (Boolean) Whether the connector impersonates the Tailscale user in requests to the cluster. Defaults to `false`.
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` deployment. If unset, the connector uses its in-cluster configuration. (see [below for nested schema](#nestedblock--kubernetes--standard))
+
+<a id="nestedblock--kubernetes--aws_eks"></a>
+### Nested Schema for `kubernetes.aws_eks`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--kubernetes--aws_eks--aws_credentials))
+- `cluster` (String) Required. The name of the EKS cluster.
+- `region` (String) Required. The AWS region of the EKS cluster.
+
+<a id="nestedblock--kubernetes--aws_eks--aws_credentials"></a>
+### Nested Schema for `kubernetes.aws_eks.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--kubernetes--standard"></a>
+### Nested Schema for `kubernetes.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `certificate_authority` (String) The path of a CA certificate file on the connector.
+- `certificate_authority_data` (String) A base64 encoded PEM CA certificate.
+- `client_certificate` (String) The path of a client certificate file on the connector.
+- `client_certificate_data` (String) A base64 encoded PEM client certificate.
+- `client_key` (String) The path of a client key file on the connector.
+- `client_key_data` (String, Sensitive) A base64 encoded PEM client key.
+- `client_key_data_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `client_key_data` that is not stored in the state.
+- `client_key_data_wo_version` (String) Required with `client_key_data_wo`. Change it to send a new value.
+- `context` (String) The kubeconfig context to use.
+- `kubeconfig_path` (String) The path of a kubeconfig file on the connector.
+- `server` (String) The URL of the Kubernetes API server.
+- `token` (String, Sensitive) A bearer token.
+- `token_file` (String) The path of a bearer token file on the connector.
+- `token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `token` that is not stored in the state.
+- `token_wo_version` (String) Required with `token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--mongodb"></a>
+### Nested Schema for `mongodb`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_document_db` (Block, Optional) The settings of the `awsDocumentDb` (AWS DocumentDB) deployment. Exactly one auth block must be set: `iam_auth` or `password_auth`. (see [below for nested schema](#nestedblock--mongodb--aws_document_db))
+- `mongodb_atlas` (Block, Optional) The settings of the `mongodbAtlas` (MongoDB Atlas) deployment. Exactly one auth block must be set: `iam_auth` or `password_auth`. (see [below for nested schema](#nestedblock--mongodb--mongodb_atlas))
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` (self-managed) deployment. Exactly one auth block must be set: `no_auth`, `password_auth` or `tls_auth`. (see [below for nested schema](#nestedblock--mongodb--standard))
+
+<a id="nestedblock--mongodb--aws_document_db"></a>
+### Nested Schema for `mongodb.aws_document_db`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `iam_auth` (Block, Optional) The settings of `iam` auth. (see [below for nested schema](#nestedblock--mongodb--aws_document_db--iam_auth))
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--mongodb--aws_document_db--password_auth))
+- `port` (Number) Required. The port of the upstream.
+
+<a id="nestedblock--mongodb--aws_document_db--iam_auth"></a>
+### Nested Schema for `mongodb.aws_document_db.iam_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--mongodb--aws_document_db--iam_auth--aws_credentials))
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `region` (String) Required. The AWS region of the cluster.
+
+<a id="nestedblock--mongodb--aws_document_db--iam_auth--aws_credentials"></a>
+### Nested Schema for `mongodb.aws_document_db.iam_auth.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--mongodb--aws_document_db--password_auth"></a>
+### Nested Schema for `mongodb.aws_document_db.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+<a id="nestedblock--mongodb--mongodb_atlas"></a>
+### Nested Schema for `mongodb.mongodb_atlas`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname of the Atlas cluster.
+- `iam_auth` (Block, Optional) The settings of `iam` auth. (see [below for nested schema](#nestedblock--mongodb--mongodb_atlas--iam_auth))
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--mongodb--mongodb_atlas--password_auth))
+
+<a id="nestedblock--mongodb--mongodb_atlas--iam_auth"></a>
+### Nested Schema for `mongodb.mongodb_atlas.iam_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--mongodb--mongodb_atlas--iam_auth--aws_credentials))
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `region` (String) Required. The AWS region of the cluster.
+
+<a id="nestedblock--mongodb--mongodb_atlas--iam_auth--aws_credentials"></a>
+### Nested Schema for `mongodb.mongodb_atlas.iam_auth.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--mongodb--mongodb_atlas--password_auth"></a>
+### Nested Schema for `mongodb.mongodb_atlas.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+<a id="nestedblock--mongodb--standard"></a>
+### Nested Schema for `mongodb.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `no_auth` (Block, Optional) No authentication to the database. (see [below for nested schema](#nestedblock--mongodb--standard--no_auth))
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--mongodb--standard--password_auth))
+- `port` (Number) Required. The port of the upstream.
+- `tls_auth` (Block, Optional) The settings of `tls` auth. (see [below for nested schema](#nestedblock--mongodb--standard--tls_auth))
+
+<a id="nestedblock--mongodb--standard--no_auth"></a>
+### Nested Schema for `mongodb.standard.no_auth`
+
+
+<a id="nestedblock--mongodb--standard--password_auth"></a>
+### Nested Schema for `mongodb.standard.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--mongodb--standard--tls_auth"></a>
+### Nested Schema for `mongodb.standard.tls_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `certificate` (String) A PEM encoded client certificate. Required with `key`.
+- `key` (String, Sensitive) The PEM encoded private key of `certificate`.
+- `key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `key` that is not stored in the state.
+- `key_wo_version` (String) Required with `key_wo`. Change it to send a new value.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+
+<a id="nestedblock--mssql"></a>
+### Nested Schema for `mssql`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `azure_sql` (Block, Optional) The settings of the `azureSql` (Azure SQL) deployment. Exactly one auth block must be set: `azure_ad_integrated_auth`, `azure_ad_password_auth`, `kerberos_auth` or `sql_server_auth`. (see [below for nested schema](#nestedblock--mssql--azure_sql))
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` (self-managed) deployment. Exactly one auth block must be set: `kerberos_auth` or `sql_server_auth`. (see [below for nested schema](#nestedblock--mssql--standard))
+
+<a id="nestedblock--mssql--azure_sql"></a>
+### Nested Schema for `mssql.azure_sql`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `azure_ad_integrated_auth` (Block, Optional) Authenticates with Azure AD as the identity of the connector. (see [below for nested schema](#nestedblock--mssql--azure_sql--azure_ad_integrated_auth))
+- `azure_ad_password_auth` (Block, Optional) The settings of `azureAdPassword` auth. (see [below for nested schema](#nestedblock--mssql--azure_sql--azure_ad_password_auth))
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `kerberos_auth` (Block, Optional) The settings of `kerberos` auth. (see [below for nested schema](#nestedblock--mssql--azure_sql--kerberos_auth))
+- `port` (Number) Required. The port of the upstream.
+- `sql_server_auth` (Block, Optional) The settings of `sqlServer` auth. (see [below for nested schema](#nestedblock--mssql--azure_sql--sql_server_auth))
+
+<a id="nestedblock--mssql--azure_sql--azure_ad_integrated_auth"></a>
+### Nested Schema for `mssql.azure_sql.azure_ad_integrated_auth`
+
+
+<a id="nestedblock--mssql--azure_sql--azure_ad_password_auth"></a>
+### Nested Schema for `mssql.azure_sql.azure_ad_password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--mssql--azure_sql--kerberos_auth"></a>
+### Nested Schema for `mssql.azure_sql.kerberos_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--mssql--azure_sql--sql_server_auth"></a>
+### Nested Schema for `mssql.azure_sql.sql_server_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+<a id="nestedblock--mssql--standard"></a>
+### Nested Schema for `mssql.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `kerberos_auth` (Block, Optional) The settings of `kerberos` auth. (see [below for nested schema](#nestedblock--mssql--standard--kerberos_auth))
+- `port` (Number) Required. The port of the upstream.
+- `sql_server_auth` (Block, Optional) The settings of `sqlServer` auth. (see [below for nested schema](#nestedblock--mssql--standard--sql_server_auth))
+
+<a id="nestedblock--mssql--standard--kerberos_auth"></a>
+### Nested Schema for `mssql.standard.kerberos_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--mssql--standard--sql_server_auth"></a>
+### Nested Schema for `mssql.standard.sql_server_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+
+<a id="nestedblock--mysql"></a>
+### Nested Schema for `mysql`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_rds` (Block, Optional) The settings of the `awsRds` (AWS RDS) deployment. Exactly one auth block must be set: `iam_auth` or `password_auth`. (see [below for nested schema](#nestedblock--mysql--aws_rds))
+- `gcp_cloud_sql` (Block, Optional) The settings of the `gcpCloudSql` (Google Cloud SQL) deployment. `password_auth` and `tls_auth` require `hostname` and `port`. Exactly one auth block must be set: `connector_auth`, `connector_iam_auth`, `password_auth` or `tls_auth`. (see [below for nested schema](#nestedblock--mysql--gcp_cloud_sql))
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` (self-managed) deployment. Exactly one auth block must be set: `password_auth` or `tls_auth`. (see [below for nested schema](#nestedblock--mysql--standard))
+
+<a id="nestedblock--mysql--aws_rds"></a>
+### Nested Schema for `mysql.aws_rds`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `iam_auth` (Block, Optional) The settings of `iam` auth. (see [below for nested schema](#nestedblock--mysql--aws_rds--iam_auth))
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--mysql--aws_rds--password_auth))
+- `port` (Number) Required. The port of the upstream.
+
+<a id="nestedblock--mysql--aws_rds--iam_auth"></a>
+### Nested Schema for `mysql.aws_rds.iam_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--mysql--aws_rds--iam_auth--aws_credentials))
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `region` (String) Required. The AWS region of the RDS instance.
+- `username` (String) Required. The database user to log in as.
+
+<a id="nestedblock--mysql--aws_rds--iam_auth--aws_credentials"></a>
+### Nested Schema for `mysql.aws_rds.iam_auth.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--mysql--aws_rds--password_auth"></a>
+### Nested Schema for `mysql.aws_rds.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+<a id="nestedblock--mysql--gcp_cloud_sql"></a>
+### Nested Schema for `mysql.gcp_cloud_sql`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `connector_auth` (Block, Optional) The settings of `connector` auth, which connects through the Cloud SQL connector. (see [below for nested schema](#nestedblock--mysql--gcp_cloud_sql--connector_auth))
+- `connector_iam_auth` (Block, Optional) The settings of `connectorIam` auth, which connects through the Cloud SQL connector with IAM database authentication. (see [below for nested schema](#nestedblock--mysql--gcp_cloud_sql--connector_iam_auth))
+- `database` (String) The database to connect to.
+- `hostname` (String) The hostname or IP address of the upstream.
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--mysql--gcp_cloud_sql--password_auth))
+- `port` (Number) The port of the upstream.
+- `tls_auth` (Block, Optional) The settings of `tls` auth. (see [below for nested schema](#nestedblock--mysql--gcp_cloud_sql--tls_auth))
+
+<a id="nestedblock--mysql--gcp_cloud_sql--connector_auth"></a>
+### Nested Schema for `mysql.gcp_cloud_sql.connector_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `credentials_json` (String, Sensitive) A Google Cloud service account key, as JSON. If unset, the connector uses the credentials of its environment.
+- `credentials_json_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `credentials_json` that is not stored in the state.
+- `credentials_json_wo_version` (String) Required with `credentials_json_wo`. Change it to send a new value.
+- `instance_id` (String) Required. The Cloud SQL instance connection name.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--mysql--gcp_cloud_sql--connector_iam_auth"></a>
+### Nested Schema for `mysql.gcp_cloud_sql.connector_iam_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `credentials_json` (String, Sensitive) A Google Cloud service account key, as JSON. If unset, the connector uses the credentials of its environment.
+- `credentials_json_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `credentials_json` that is not stored in the state.
+- `credentials_json_wo_version` (String) Required with `credentials_json_wo`. Change it to send a new value.
+- `instance_id` (String) Required. The Cloud SQL instance connection name.
+- `username` (String) Required. The IAM database user to log in as.
+
+
+<a id="nestedblock--mysql--gcp_cloud_sql--password_auth"></a>
+### Nested Schema for `mysql.gcp_cloud_sql.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--mysql--gcp_cloud_sql--tls_auth"></a>
+### Nested Schema for `mysql.gcp_cloud_sql.tls_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `certificate` (String) A PEM encoded client certificate. Required with `key`.
+- `key` (String, Sensitive) The PEM encoded private key of `certificate`.
+- `key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `key` that is not stored in the state.
+- `key_wo_version` (String) Required with `key_wo`. Change it to send a new value.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+<a id="nestedblock--mysql--standard"></a>
+### Nested Schema for `mysql.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--mysql--standard--password_auth))
+- `port` (Number) Required. The port of the upstream.
+- `tls_auth` (Block, Optional) The settings of `tls` auth. (see [below for nested schema](#nestedblock--mysql--standard--tls_auth))
+
+<a id="nestedblock--mysql--standard--password_auth"></a>
+### Nested Schema for `mysql.standard.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--mysql--standard--tls_auth"></a>
+### Nested Schema for `mysql.standard.tls_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `certificate` (String) A PEM encoded client certificate. Required with `key`.
+- `key` (String, Sensitive) The PEM encoded private key of `certificate`.
+- `key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `key` that is not stored in the state.
+- `key_wo_version` (String) Required with `key_wo`. Change it to send a new value.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+
+<a id="nestedblock--postgresql"></a>
+### Nested Schema for `postgresql`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_rds` (Block, Optional) The settings of the `awsRds` (AWS RDS) deployment. Exactly one auth block must be set: `iam_auth` or `password_auth`. (see [below for nested schema](#nestedblock--postgresql--aws_rds))
+- `gcp_cloud_sql` (Block, Optional) The settings of the `gcpCloudSql` (Google Cloud SQL) deployment. `password_auth` and `tls_auth` require `hostname` and `port`. Exactly one auth block must be set: `connector_auth`, `connector_iam_auth`, `password_auth` or `tls_auth`. (see [below for nested schema](#nestedblock--postgresql--gcp_cloud_sql))
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` (self-managed) deployment. Exactly one auth block must be set: `password_auth` or `tls_auth`. (see [below for nested schema](#nestedblock--postgresql--standard))
+
+<a id="nestedblock--postgresql--aws_rds"></a>
+### Nested Schema for `postgresql.aws_rds`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `iam_auth` (Block, Optional) The settings of `iam` auth. (see [below for nested schema](#nestedblock--postgresql--aws_rds--iam_auth))
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--postgresql--aws_rds--password_auth))
+- `port` (Number) Required. The port of the upstream.
+
+<a id="nestedblock--postgresql--aws_rds--iam_auth"></a>
+### Nested Schema for `postgresql.aws_rds.iam_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--postgresql--aws_rds--iam_auth--aws_credentials))
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `region` (String) Required. The AWS region of the RDS instance.
+- `username` (String) Required. The database user to log in as.
+
+<a id="nestedblock--postgresql--aws_rds--iam_auth--aws_credentials"></a>
+### Nested Schema for `postgresql.aws_rds.iam_auth.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--postgresql--aws_rds--password_auth"></a>
+### Nested Schema for `postgresql.aws_rds.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+<a id="nestedblock--postgresql--gcp_cloud_sql"></a>
+### Nested Schema for `postgresql.gcp_cloud_sql`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `connector_auth` (Block, Optional) The settings of `connector` auth, which connects through the Cloud SQL connector. (see [below for nested schema](#nestedblock--postgresql--gcp_cloud_sql--connector_auth))
+- `connector_iam_auth` (Block, Optional) The settings of `connectorIam` auth, which connects through the Cloud SQL connector with IAM database authentication. (see [below for nested schema](#nestedblock--postgresql--gcp_cloud_sql--connector_iam_auth))
+- `database` (String) The database to connect to.
+- `hostname` (String) The hostname or IP address of the upstream.
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--postgresql--gcp_cloud_sql--password_auth))
+- `port` (Number) The port of the upstream.
+- `tls_auth` (Block, Optional) The settings of `tls` auth. (see [below for nested schema](#nestedblock--postgresql--gcp_cloud_sql--tls_auth))
+
+<a id="nestedblock--postgresql--gcp_cloud_sql--connector_auth"></a>
+### Nested Schema for `postgresql.gcp_cloud_sql.connector_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `credentials_json` (String, Sensitive) A Google Cloud service account key, as JSON. If unset, the connector uses the credentials of its environment.
+- `credentials_json_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `credentials_json` that is not stored in the state.
+- `credentials_json_wo_version` (String) Required with `credentials_json_wo`. Change it to send a new value.
+- `instance_id` (String) Required. The Cloud SQL instance connection name.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--postgresql--gcp_cloud_sql--connector_iam_auth"></a>
+### Nested Schema for `postgresql.gcp_cloud_sql.connector_iam_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `credentials_json` (String, Sensitive) A Google Cloud service account key, as JSON. If unset, the connector uses the credentials of its environment.
+- `credentials_json_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `credentials_json` that is not stored in the state.
+- `credentials_json_wo_version` (String) Required with `credentials_json_wo`. Change it to send a new value.
+- `instance_id` (String) Required. The Cloud SQL instance connection name.
+- `username` (String) Required. The IAM database user to log in as.
+
+
+<a id="nestedblock--postgresql--gcp_cloud_sql--password_auth"></a>
+### Nested Schema for `postgresql.gcp_cloud_sql.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--postgresql--gcp_cloud_sql--tls_auth"></a>
+### Nested Schema for `postgresql.gcp_cloud_sql.tls_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `certificate` (String) A PEM encoded client certificate. Required with `key`.
+- `key` (String, Sensitive) The PEM encoded private key of `certificate`.
+- `key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `key` that is not stored in the state.
+- `key_wo_version` (String) Required with `key_wo`. Change it to send a new value.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+<a id="nestedblock--postgresql--standard"></a>
+### Nested Schema for `postgresql.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database` (String) The database to connect to.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--postgresql--standard--password_auth))
+- `port` (Number) Required. The port of the upstream.
+- `tls_auth` (Block, Optional) The settings of `tls` auth. (see [below for nested schema](#nestedblock--postgresql--standard--tls_auth))
+
+<a id="nestedblock--postgresql--standard--password_auth"></a>
+### Nested Schema for `postgresql.standard.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+<a id="nestedblock--postgresql--standard--tls_auth"></a>
+### Nested Schema for `postgresql.standard.tls_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ca_certificate` (String) A PEM encoded CA certificate to verify the upstream with.
+- `certificate` (String) A PEM encoded client certificate. Required with `key`.
+- `key` (String, Sensitive) The PEM encoded private key of `certificate`.
+- `key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `key` that is not stored in the state.
+- `key_wo_version` (String) Required with `key_wo`. Change it to send a new value.
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) Required. The username to log in with.
+
+
+
+
+<a id="nestedblock--rdp"></a>
+### Nested Schema for `rdp`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `domain` (String) The domain of the user.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `password` (String, Sensitive) The password to log in with. Required with `username`.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `port` (Number) Required. The port of the upstream.
+- `username` (String) The username to log in with. Required with `password` or `domain`.
+
+
+<a id="nestedblock--ssh"></a>
+### Nested Schema for `ssh`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_ec2_instance_connect` (Block, Optional) The settings of the `awsEc2InstanceConnect` (AWS EC2 Instance Connect) deployment. (see [below for nested schema](#nestedblock--ssh--aws_ec2_instance_connect))
+- `aws_ssm` (Block, Optional) The settings of the `awsSsm` (AWS Systems Manager) deployment. Exactly one target block must be set: `ec2` or `ecs`. (see [below for nested schema](#nestedblock--ssh--aws_ssm))
+- `built_in` (Block, Optional) The settings of the `builtIn` deployment, which uses the SSH server built into the connector. (see [below for nested schema](#nestedblock--ssh--built_in))
+- `recording_enabled` (Boolean) Whether sessions to the Service are recorded. Defaults to `false`.
+- `standard` (Block, Optional) The settings of the `standard` deployment. Exactly one auth block must be set: `certificate_auth`, `password_auth` or `private_key_auth`. (see [below for nested schema](#nestedblock--ssh--standard))
+
+<a id="nestedblock--ssh--aws_ec2_instance_connect"></a>
+### Nested Schema for `ssh.aws_ec2_instance_connect`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--ssh--aws_ec2_instance_connect--aws_credentials))
+- `endpoint_id` (String) The ID of an EC2 Instance Connect Endpoint to connect through, like `eice-0123456789abcdef0`.
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `instance_id` (String) Required. The ID of the EC2 instance.
+- `port` (Number) Required. The port of the upstream.
+- `region` (String) Required. The AWS region of the EC2 instance.
+- `username` (String) The username to log in with. Required if `username_provider` is `defined`, and must be unset otherwise.
+- `username_provider` (String) Where the username comes from: `defined` uses `username`, `promptClient` asks the user and `connectorUser` uses the user the connector runs as. Defaults to `defined`. One of `defined`, `promptClient` or `connectorUser`.
+
+<a id="nestedblock--ssh--aws_ec2_instance_connect--aws_credentials"></a>
+### Nested Schema for `ssh.aws_ec2_instance_connect.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--ssh--aws_ssm"></a>
+### Nested Schema for `ssh.aws_ssm`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `ec2` (Block, Optional) The settings of the `ec2` target. (see [below for nested schema](#nestedblock--ssh--aws_ssm--ec2))
+- `ecs` (Block, Optional) The settings of the `ecs` target. (see [below for nested schema](#nestedblock--ssh--aws_ssm--ecs))
+
+<a id="nestedblock--ssh--aws_ssm--ec2"></a>
+### Nested Schema for `ssh.aws_ssm.ec2`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--ssh--aws_ssm--ec2--aws_credentials))
+- `instance_id` (String) Required. The ID of the EC2 instance.
+- `region` (String) Required. The AWS region of the EC2 instance.
+
+<a id="nestedblock--ssh--aws_ssm--ec2--aws_credentials"></a>
+### Nested Schema for `ssh.aws_ssm.ec2.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+<a id="nestedblock--ssh--aws_ssm--ecs"></a>
+### Nested Schema for `ssh.aws_ssm.ecs`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `aws_credentials` (Block, Optional) Static AWS credentials or a profile to use. If unset, the connector uses the AWS credentials of its environment. (see [below for nested schema](#nestedblock--ssh--aws_ssm--ecs--aws_credentials))
+- `cluster` (String) Required. The name of the ECS cluster.
+- `region` (String) Required. The AWS region of the ECS cluster.
+- `service` (String) Required. The name of the ECS service.
+
+<a id="nestedblock--ssh--aws_ssm--ecs--aws_credentials"></a>
+### Nested Schema for `ssh.aws_ssm.ecs.aws_credentials`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `access_key_id` (String) The AWS access key ID. Required with `secret_access_key`.
+- `profile` (String) The AWS profile to use from the connector's AWS configuration.
+- `secret_access_key` (String, Sensitive) The AWS secret access key. Required with `access_key_id`.
+- `secret_access_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `secret_access_key` that is not stored in the state.
+- `secret_access_key_wo_version` (String) Required with `secret_access_key_wo`. Change it to send a new value.
+- `session_token` (String, Sensitive) An AWS session token, for temporary credentials.
+- `session_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `session_token` that is not stored in the state.
+- `session_token_wo_version` (String) Required with `session_token_wo`. Change it to send a new value.
+
+
+
+
+<a id="nestedblock--ssh--built_in"></a>
+### Nested Schema for `ssh.built_in`
+
+Optional:
+
+- `username` (String) The username to log in with. Required if `username_provider` is `defined`, and must be unset otherwise.
+- `username_provider` (String) Where the username comes from: `defined` uses `username`, `promptClient` asks the user and `connectorUser` uses the user the connector runs as. Defaults to `defined`. One of `defined`, `promptClient` or `connectorUser`.
+
+
+<a id="nestedblock--ssh--standard"></a>
+### Nested Schema for `ssh.standard`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `certificate_auth` (Block, Optional) The settings of `certificate` auth, which logs in with a certificate issued by the connector. (see [below for nested schema](#nestedblock--ssh--standard--certificate_auth))
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `password_auth` (Block, Optional) The settings of `password` auth. (see [below for nested schema](#nestedblock--ssh--standard--password_auth))
+- `port` (Number) Required. The port of the upstream.
+- `private_key_auth` (Block, Optional) The settings of `privateKey` auth. (see [below for nested schema](#nestedblock--ssh--standard--private_key_auth))
+
+<a id="nestedblock--ssh--standard--certificate_auth"></a>
+### Nested Schema for `ssh.standard.certificate_auth`
+
+Optional:
+
+- `username` (String) The username to log in with. Required if `username_provider` is `defined`, and must be unset otherwise.
+- `username_provider` (String) Where the username comes from: `defined` uses `username`, `promptClient` asks the user and `connectorUser` uses the user the connector runs as. Defaults to `defined`. One of `defined`, `promptClient` or `connectorUser`.
+
+
+<a id="nestedblock--ssh--standard--password_auth"></a>
+### Nested Schema for `ssh.standard.password_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `password` (String, Sensitive) Required, or `password_wo`. The password to log in with.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `username` (String) The username to log in with. Required if `username_provider` is `defined`, and must be unset otherwise.
+- `username_provider` (String) Where the username comes from: `defined` uses `username`, `promptClient` asks the user and `connectorUser` uses the user the connector runs as. Defaults to `defined`. One of `defined`, `promptClient` or `connectorUser`.
+
+
+<a id="nestedblock--ssh--standard--private_key_auth"></a>
+### Nested Schema for `ssh.standard.private_key_auth`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `private_key` (String, Sensitive) Required, or `private_key_wo`. The PEM encoded private key to log in with.
+- `private_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `private_key` that is not stored in the state.
+- `private_key_wo_version` (String) Required with `private_key_wo`. Change it to send a new value.
+- `username` (String) The username to log in with. Required if `username_provider` is `defined`, and must be unset otherwise.
+- `username_provider` (String) Where the username comes from: `defined` uses `username`, `promptClient` asks the user and `connectorUser` uses the user the connector runs as. Defaults to `defined`. One of `defined`, `promptClient` or `connectorUser`.
+
+
+
+
+<a id="nestedblock--tcp"></a>
+### Nested Schema for `tcp`
+
+Optional:
+
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `port` (Number) Required. The port of the upstream.
+
+
+<a id="nestedblock--vnc"></a>
+### Nested Schema for `vnc`
+
+Optional:
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `hostname` (String) Required. The hostname or IP address of the upstream.
+- `password` (String, Sensitive) The VNC password, at most 8 characters.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alternative to `password` that is not stored in the state.
+- `password_wo_version` (String) Required with `password_wo`. Change it to send a new value.
+- `port` (Number) Required. The port of the upstream.
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# Services can be imported using the Service name, e.g.,
+terraform import tailscale_service.example svc:my-service
+```

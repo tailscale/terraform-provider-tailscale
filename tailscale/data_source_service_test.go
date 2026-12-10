@@ -27,11 +27,13 @@ func TestProvider_DataSourceTailscaleService(t *testing.T) {
 		PreCheck: func() {
 			testServer.ResponseCode = http.StatusOK
 			testServer.ResponseBody = tailscale.VIPService{
-				Name:    "svc:test-service",
-				Addrs:   []string{"100.64.0.1", "fd7a:115c:a1e0::1"},
-				Comment: "a test Service",
-				Ports:   []string{"tcp:443"},
-				Tags:    []string{"tag:web"},
+				Name:        "svc:test-service",
+				Addrs:       []string{"100.64.0.1", "fd7a:115c:a1e0::1"},
+				Comment:     "a test Service",
+				DisplayName: "Test DB",
+				Ports:       []string{"tcp:443"},
+				ServiceType: "pam/postgresql",
+				Tags:        []string{"tag:web"},
 			}
 		},
 		ProtoV5ProviderFactories: testProviderFactories(t),
@@ -44,6 +46,8 @@ func TestProvider_DataSourceTailscaleService(t *testing.T) {
 					resource.TestCheckTypeSetElemAttr("data.tailscale_service.test_service", "addrs.*", "100.64.0.1"),
 					resource.TestCheckTypeSetElemAttr("data.tailscale_service.test_service", "addrs.*", "fd7a:115c:a1e0::1"),
 					resource.TestCheckResourceAttr("data.tailscale_service.test_service", "comment", "a test Service"),
+					resource.TestCheckResourceAttr("data.tailscale_service.test_service", "display_name", "Test DB"),
+					resource.TestCheckResourceAttr("data.tailscale_service.test_service", "service_type", "pam/postgresql"),
 					resource.TestCheckResourceAttr("data.tailscale_service.test_service", "ports.#", "1"),
 					resource.TestCheckResourceAttr("data.tailscale_service.test_service", "ports.0", "tcp:443"),
 				),
