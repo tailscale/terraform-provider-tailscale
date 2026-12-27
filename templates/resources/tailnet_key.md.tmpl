@@ -13,6 +13,19 @@ description: |-
 
 {{ tffile (printf "examples/resources/%s/resource.tf" .Name)}}
 
+## Rotate a key before it expires
+
+Set `rotation_period` to the age in seconds at which Terraform should replace a valid key.
+For example, a seven-day key with a five-day rotation period leaves two days to apply the replacement.
+
+{{ tffile "examples/resources/tailscale_tailnet_key/rotation.tf" }}
+
+Terraform checks the key's age when refreshing state. If a key reaches its rotation period
+after you save a plan, the next refresh will pick it up. Schedule regular applies so the
+replacement can complete before expiry. The example uses `create_before_destroy` to create the replacement
+before revoking the old key. If the key is already invalid, `recreate_if_invalid` determines
+whether Terraform replaces it.
+
 {{ .SchemaMarkdown | trimspace }}
 
 ## Import
