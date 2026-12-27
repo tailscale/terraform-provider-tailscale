@@ -6,8 +6,10 @@ package tailscale
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -34,6 +36,8 @@ var (
 	_ resource.ResourceWithImportState = &tailnetKeyResource{}
 )
 
+const tailnetKeyAgeSeconds = "key_age_seconds"
+
 type tailnetKeyResourceModel struct {
 	ID                types.String `tfsdk:"id"`
 	Reusable          types.Bool   `tfsdk:"reusable"`
@@ -42,6 +46,7 @@ type tailnetKeyResourceModel struct {
 	Preauthorized     types.Bool   `tfsdk:"preauthorized"`
 	Key               types.String `tfsdk:"key"`
 	Expiry            types.Int64  `tfsdk:"expiry"`
+	RotationPeriod    types.Int64  `tfsdk:"rotation_period"`
 	CreatedAt         types.String `tfsdk:"created_at"`
 	ExpiresAt         types.String `tfsdk:"expires_at"`
 	Description       types.String `tfsdk:"description"`
@@ -111,6 +116,11 @@ func (t *tailnetKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Computed:      true,
 				Description:   "The expiry of the key in seconds. Defaults to `7776000` (90 days).",
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace(), int64planmodifier.UseStateForUnknown()},
+			},
+			"rotation_period": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Age in seconds at which Terraform plans to replace a valid key. Must be positive and less than `expiry`. For existing valid keys, the period must be known at plan time. Omit to disable early rotation.",
+				Validators:  []validator.Int64{int64validator.AtLeast(1)},
 			},
 			"created_at": schema.StringAttribute{
 				Description:   "The creation timestamp of the key in RFC3339 format",
@@ -276,6 +286,13 @@ func (t *tailnetKeyResource) Read(ctx context.Context, req resource.ReadRequest,
 	state.Description = types.StringValue(key.Description)
 	state.UserID = types.StringValue(key.UserID)
 
+	// Terraform can call ModifyPlan again when applying a saved plan. Use the
+	// same age both times so an update cannot turn into a replacement.
+	var age []byte
+	if !key.Created.IsZero() {
+		age = strconv.AppendInt(nil, time.Now().Unix()-key.Created.Unix(), 10)
+	}
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, tailnetKeyAgeSeconds, age)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -320,11 +337,6 @@ func (t *tailnetKeyResource) Update(ctx context.Context, req resource.UpdateRequ
 }
 
 func (t *tailnetKeyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	// Do not replace on resource creation.
-	if req.State.Raw.IsNull() {
-		return
-	}
-
 	// Do not replace on resource destroy.
 	if req.Plan.Raw.IsNull() {
 		return
@@ -337,13 +349,52 @@ func (t *tailnetKeyResource) ModifyPlan(ctx context.Context, req resource.Modify
 		return
 	}
 
-	// Don't ever need to replace if the key is still valid.
-	if !plan.Invalid.ValueBool() {
+	// An omitted expiry can retain an existing key's lifetime from state.
+	if !plan.RotationPeriod.IsNull() && !plan.RotationPeriod.IsUnknown() {
+		expiry := plan.Expiry.ValueInt64()
+		if plan.Expiry.IsNull() || plan.Expiry.IsUnknown() {
+			expiry = 90 * 24 * 60 * 60 // API default and maximum, in seconds.
+		}
+		if plan.RotationPeriod.ValueInt64() >= expiry {
+			resp.Diagnostics.AddAttributeError(path.Root("rotation_period"), "Invalid rotation period",
+				fmt.Sprintf("rotation_period must be less than expiry (%d seconds).", expiry))
+			return
+		}
+	}
+
+	if req.State.Raw.IsNull() {
 		return
 	}
 
-	if shouldRecreateIfInvalid(plan.Reusable.ValueBool(), plan.RecreateIfInvalid.ValueString()) {
-		resp.Plan.SetAttribute(ctx, path.Root("id"), types.StringUnknown())
+	var age int64
+	if !plan.Invalid.ValueBool() && !plan.RotationPeriod.IsNull() {
+		if plan.RotationPeriod.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(path.Root("rotation_period"), "Unknown rotation period",
+				"Terraform needs to know rotation_period during planning to determine whether to replace the existing key.")
+			return
+		}
+		value, diags := req.Private.GetKey(ctx, tailnetKeyAgeSeconds)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() || len(value) == 0 {
+			return
+		}
+		var err error
+		age, err = strconv.ParseInt(string(value), 10, 64)
+		if err != nil {
+			resp.Diagnostics.AddError("Cannot determine key age", err.Error())
+			return
+		}
+	}
+	if plan.shouldReplace(age) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("id"), types.StringUnknown())...)
 		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("id"))
 	}
+}
+
+func (plan tailnetKeyResourceModel) shouldReplace(age int64) bool {
+	// A consumed single-use key must still follow recreate_if_invalid.
+	if plan.Invalid.ValueBool() {
+		return shouldRecreateIfInvalid(plan.Reusable.ValueBool(), plan.RecreateIfInvalid.ValueString())
+	}
+	return !plan.RotationPeriod.IsNull() && !plan.RotationPeriod.IsUnknown() && age >= plan.RotationPeriod.ValueInt64()
 }

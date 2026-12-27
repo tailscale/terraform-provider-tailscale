@@ -8,11 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
 	"tailscale.com/client/tailscale/v2"
 )
@@ -302,6 +306,147 @@ func TestProvider_TailscaleTailnetKeyUpdateWhenNotFound(t *testing.T) {
 					return nil
 				},
 			},
+		},
+	})
+}
+
+func TestTailnetKeyShouldReplace(t *testing.T) {
+	period := types.Int64Value(1800)
+	for _, tt := range []struct {
+		name     string
+		period   types.Int64
+		age      int64
+		invalid  bool
+		recreate string
+		want     bool
+	}{
+		{"not configured", types.Int64Null(), 3600, false, "", false},
+		{"before rotation", period, 1799, false, "", false},
+		{"at rotation", period, 1800, false, "", true},
+		{"past rotation", period, 1801, false, "", true},
+		{"consumed single-use key", period, 3600, true, "", false},
+		{"invalid key never", period, 3600, true, "never", false},
+		{"invalid key always", period, 60, true, "always", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			plan := tailnetKeyResourceModel{
+				RotationPeriod:    tt.period,
+				Invalid:           types.BoolValue(tt.invalid),
+				RecreateIfInvalid: types.StringValue(tt.recreate),
+			}
+			got := plan.shouldReplace(tt.age)
+			if got != tt.want {
+				t.Errorf("shouldReplace = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProvider_TailscaleTailnetKeyRotation(t *testing.T) {
+	const name = "tailscale_tailnet_key.example_key"
+	const configTemplate = `
+		resource "tailscale_tailnet_key" "example_key" {
+			reusable = true
+			ephemeral = true
+			preauthorized = true
+			tags = ["tag:server"]
+			expiry = %s
+			rotation_period = %s
+			description = "Example key"
+			lifecycle {
+				create_before_destroy = true
+			}
+		}
+	`
+
+	config := fmt.Sprintf(configTemplate, "3600", "1800")
+	now := time.Now().UTC()
+	key := testTailnetKeyStructWithID("old-key-id", true)
+	key.Created = now
+	key.Expires = now.Add(time.Hour)
+	replacement := key
+	replacement.ID = "new-key-id"
+	replacement.Key = "replacement-key"
+
+	resource.Test(t, resource.TestCase{
+		IsUnitTest:               true,
+		ProtoV5ProviderFactories: testProviderFactories(t),
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					testServer.SetResponses([]TestResponse{{Code: http.StatusOK, Body: key}})
+				},
+				Config: config,
+				Check:  resource.TestCheckResourceAttr(name, "id", key.ID),
+			},
+			{
+				// On refresh the key is still valid, but past its rotation period.
+				PreConfig: func() {
+					key.Created = now.Add(-45 * time.Minute)
+					key.Expires = now.Add(15 * time.Minute)
+					testServer.SetResponses([]TestResponse{
+						{Code: http.StatusOK, Body: key},
+						{Code: http.StatusOK, Body: replacement},
+					})
+				},
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(name, plancheck.ResourceActionCreateBeforeDestroy),
+						plancheck.ExpectUnknownValue(name, tfjsonpath.New("key")),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "id", replacement.ID),
+					resource.TestCheckResourceAttr(name, "key", replacement.Key),
+					resource.TestCheckResourceAttr(name, "rotation_period", "1800"),
+				),
+			},
+			{Config: config, PlanOnly: true},
+			{
+				// A period learned during apply could turn a planned update into a replacement.
+				Config: fmt.Sprintf(configTemplate, "3600", "terraform_data.period.output") + `
+					resource "terraform_data" "period" { input = 1800 }
+				`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile("Unknown rotation period"),
+			},
+			{
+				// Removing expiry from configuration retains the key's one-hour lifetime.
+				Config:      fmt.Sprintf(configTemplate, "null", "4000"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile("rotation_period must be less than expiry"),
+			},
+			{
+				Config: testTailnetKey,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "id", replacement.ID),
+					resource.TestCheckNoResourceAttr(name, "rotation_period"),
+				),
+			},
+		},
+	})
+}
+
+func TestProvider_TailscaleTailnetKeyRotationValidation(t *testing.T) {
+	runExpectedErrorTests(t, []expectedErrorTestCase{
+		{
+			Name:        "non-positive period",
+			Config:      `resource "tailscale_tailnet_key" "test" { rotation_period = 0 }`,
+			ExpectError: regexp.MustCompile("value must be at least 1"),
+		},
+		{
+			Name: "period equals expiry",
+			Config: `resource "tailscale_tailnet_key" "test" {
+				expiry = 3600
+				rotation_period = 3600
+			}`,
+			ExpectError: regexp.MustCompile("rotation_period must be less than expiry"),
+		},
+		{
+			Name:        "period exceeds default expiry",
+			Config:      `resource "tailscale_tailnet_key" "test" { rotation_period = 7776001 }`,
+			ExpectError: regexp.MustCompile("rotation_period must be less than expiry"),
 		},
 	})
 }
